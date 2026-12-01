@@ -1,0 +1,228 @@
+import os, json, zipfile, textwrap, random
+from pathlib import Path
+import pandas as pd
+import numpy as np
+
+base = Path("/mnt/data/retail_sales_analysis")
+(base / "data").mkdir(parents=True, exist_ok=True)
+(base / "outputs").mkdir(exist_ok=True)
+
+# Reproducible synthetic retail dataset
+rng = np.random.default_rng(42)
+n = 1200
+dates = pd.to_datetime(rng.choice(pd.date_range("2025-01-01", "2025-12-31", freq="D"), size=n))
+categories = ["Electronics", "Clothing", "Home & Kitchen", "Beauty", "Sports"]
+products = {
+    "Electronics": ["Headphones", "Smartphone", "Keyboard", "Smartwatch"],
+    "Clothing": ["T-Shirt", "Jeans", "Jacket", "Shoes"],
+    "Home & Kitchen": ["Mixer", "Cookware Set", "Bedsheet", "Storage Box"],
+    "Beauty": ["Face Wash", "Moisturizer", "Sunscreen", "Shampoo"],
+    "Sports": ["Yoga Mat", "Dumbbells", "Cricket Bat", "Running Shoes"]
+}
+cities = ["Hyderabad", "Bengaluru", "Chennai", "Mumbai", "Delhi", "Pune"]
+rows = []
+for i in range(n):
+    cat = rng.choice(categories, p=[.24,.22,.20,.18,.16])
+    product = rng.choice(products[cat])
+    qty = int(rng.integers(1, 5))
+    price_ranges = {
+        "Electronics": (700, 35000), "Clothing": (300, 4000),
+        "Home & Kitchen": (250, 9000), "Beauty": (120, 1800), "Sports": (350, 7000)
+    }
+    price = round(float(rng.uniform(*price_ranges[cat])), 2)
+    discount = float(rng.choice([0, .05, .10, .15, .20], p=[.35,.15,.25,.15,.10]))
+    rows.append({
+        "order_id": f"ORD{i+1:05d}",
+        "order_date": dates[i].strftime("%Y-%m-%d"),
+        "city": rng.choice(cities),
+        "category": cat,
+        "product": product,
+        "quantity": qty,
+        "unit_price": price,
+        "discount_pct": discount
+    })
+df = pd.DataFrame(rows)
+df["revenue"] = (df["quantity"] * df["unit_price"] * (1 - df["discount_pct"])).round(2)
+df.to_csv(base / "data" / "retail_sales.csv", index=False)
+
+analysis_py = r'''"""
+Retail Sales Analysis
+Run: python analysis.py
+Outputs: summary CSV files and PNG charts in outputs/
+"""
+from pathlib import Path
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+ROOT = Path(__file__).resolve().parent
+DATA_PATH = ROOT / "data" / "retail_sales.csv"
+OUTPUT_DIR = ROOT / "outputs"
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+# 1. Load data
+df = pd.read_csv(DATA_PATH, parse_dates=["order_date"])
+
+# 2. Inspect and clean data
+print("Dataset shape:", df.shape)
+print("\nMissing values:\n", df.isnull().sum())
+df = df.drop_duplicates()
+df = df.dropna(subset=["order_id", "order_date", "category", "revenue"])
+df["month"] = df["order_date"].dt.to_period("M").astype(str)
+
+# 3. Key business metrics
+total_revenue = df["revenue"].sum()
+total_orders = df["order_id"].nunique()
+total_units = df["quantity"].sum()
+average_order_value = total_revenue / total_orders
+
+print("\n--- BUSINESS KPIs ---")
+print(f"Total revenue: ₹{total_revenue:,.2f}")
+print(f"Total orders: {total_orders:,}")
+print(f"Units sold: {total_units:,}")
+print(f"Average order value: ₹{average_order_value:,.2f}")
+
+# 4. Sales analysis
+monthly_sales = df.groupby("month", as_index=False)["revenue"].sum()
+category_sales = df.groupby("category", as_index=False)["revenue"].sum().sort_values("revenue", ascending=False)
+city_sales = df.groupby("city", as_index=False)["revenue"].sum().sort_values("revenue", ascending=False)
+product_sales = df.groupby("product", as_index=False).agg(
+    revenue=("revenue", "sum"),
+    units_sold=("quantity", "sum")
+).sort_values("revenue", ascending=False)
+
+monthly_sales.to_csv(OUTPUT_DIR / "monthly_sales.csv", index=False)
+category_sales.to_csv(OUTPUT_DIR / "category_sales.csv", index=False)
+city_sales.to_csv(OUTPUT_DIR / "city_sales.csv", index=False)
+product_sales.to_csv(OUTPUT_DIR / "product_sales.csv", index=False)
+
+# 5. Visualizations
+sns.set_theme(style="whitegrid")
+
+plt.figure(figsize=(11, 5))
+sns.lineplot(data=monthly_sales, x="month", y="revenue", marker="o")
+plt.title("Monthly Revenue Trend")
+plt.xlabel("Month")
+plt.ylabel("Revenue (₹)")
+plt.xticks(rotation=45)
+plt.tight_layout()
+plt.savefig(OUTPUT_DIR / "monthly_revenue.png", dpi=150)
+plt.close()
+
+plt.figure(figsize=(9, 5))
+sns.barplot(data=category_sales, x="category", y="revenue")
+plt.title("Revenue by Product Category")
+plt.xlabel("Category")
+plt.ylabel("Revenue (₹)")
+plt.xticks(rotation=20)
+plt.tight_layout()
+plt.savefig(OUTPUT_DIR / "category_revenue.png", dpi=150)
+plt.close()
+
+plt.figure(figsize=(9, 5))
+sns.barplot(data=city_sales, x="city", y="revenue")
+plt.title("Revenue by City")
+plt.xlabel("City")
+plt.ylabel("Revenue (₹)")
+plt.xticks(rotation=20)
+plt.tight_layout()
+plt.savefig(OUTPUT_DIR / "city_revenue.png", dpi=150)
+plt.close()
+
+print(f"\nAnalysis complete. Check the outputs folder: {OUTPUT_DIR}")
+print("\nTop category:", category_sales.iloc[0]["category"])
+print("Top city:", city_sales.iloc[0]["city"])
+print("Top product:", product_sales.iloc[0]["product"])
+'''
+(base / "analysis.py").write_text(analysis_py, encoding="utf-8")
+
+readme = """# Retail Sales Analysis
+
+## Project overview
+This beginner-friendly Data Analyst portfolio project explores a sample retail sales dataset using Python. It demonstrates data loading, cleaning, exploratory data analysis (EDA), business KPI calculation, grouping/aggregation, and visualization.
+
+> **Dataset note:** `data/retail_sales.csv` is a synthetic sample dataset created for learning and portfolio practice. It does not represent a real company or actual customer transactions.
+
+## Business questions
+1. What is the total revenue?
+2. Which product category generates the most revenue?
+3. Which month has the highest revenue?
+4. Which city generates the most revenue?
+5. What is the average order value?
+6. Which products generate the most revenue and units sold?
+
+## Tools and libraries
+- Python
+- Pandas
+- NumPy (used in dataset creation)
+- Matplotlib
+- Seaborn
+
+## Repository structure
+```text
+retail_sales_analysis/
+├── data/
+│   └── retail_sales.csv
+├── outputs/
+│   └── (generated charts and summary CSV files)
+├── analysis.py
+├── requirements.txt
+└── README.md
+```
+
+## How to run
+1. Install Python 3.10 or later.
+2. Clone or download this repository.
+3. Open a terminal in the project folder.
+4. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+5. Run the analysis:
+   ```bash
+   python analysis.py
+   ```
+6. Open the `outputs/` folder to view charts and summary files.
+
+## Key metrics calculated
+- Total revenue
+- Number of unique orders
+- Total units sold
+- Average order value (AOV)
+
+## Analysis outputs
+The script generates:
+- `monthly_sales.csv`
+- `category_sales.csv`
+- `city_sales.csv`
+- `product_sales.csv`
+- `monthly_revenue.png`
+- `category_revenue.png`
+- `city_revenue.png`
+
+## Skills demonstrated
+Data cleaning, handling missing values, duplicate removal, date/time features, groupby aggregation, KPI calculation, exploratory data analysis, and data visualization.
+
+## Portfolio improvement ideas
+- Add a Jupyter Notebook with explanations for each analysis step.
+- Build an interactive dashboard in Power BI.
+- Add filters for date, city, and category.
+- Write 3–5 business recommendations based on the results.
+
+## Author
+Your Name
+"""
+(base / "README.md").write_text(readme, encoding="utf-8")
+(base / "requirements.txt").write_text("pandas>=2.0\nnumpy>=1.24\nmatplotlib>=3.7\nseaborn>=0.12\n", encoding="utf-8")
+(base / ".gitignore").write_text("__pycache__/\n.venv/\nvenv/\n.ipynb_checkpoints/\n.DS_Store\n", encoding="utf-8")
+
+# Create zip
+zip_path = Path("/mnt/data/retail_sales_analysis_github_ready.zip")
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    for p in base.rglob("*"):
+        if p.is_file():
+            z.write(p, p.relative_to(base.parent))
+
+print(f"Created project folder: {base}")
+print(f"Created ZIP: {zip_path}")
+print(f"Dataset rows: {len(df)}")
